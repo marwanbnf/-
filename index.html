@@ -511,7 +511,7 @@ position:absolute;
   box-shadow: 0 18px 30px rgba(18,38,70,.16);
   position: relative;
   transform: rotate(0deg);
-  transition: transform 7.8s cubic-bezier(.15,.9,.1,1);
+  transition: transform 5.6s cubic-bezier(.15,.9,.1,1);
 }
 
 .wheel::after{
@@ -3439,7 +3439,7 @@ body.board-focus-active .stage > .board-shell{
 
 /* Give the square a bit more room while focused */
 body.board-focus-active .stage > .board-shell .board-wrap{
-  width: min(100%, calc(100vh - 120px)) !important;
+  width: min(100%, calc(100vh - 200px)) !important;
 }
 
 /* Fullscreen: keep all squares 1..100 visible (avoid over-zoom) */
@@ -3447,7 +3447,7 @@ body.board-focus-active .stage > .board-shell .board-wrap{
   transform: scale(1.01);
 }
 :fullscreen body.board-focus-active .stage > .board-shell .board-wrap{
-  width: min(100%, calc(100vh - 95px)) !important;
+  width: min(100%, calc(100vh - 150px)) !important;
 }
 
 
@@ -7192,6 +7192,10 @@ body.board-focus-active .stage > .board-shell {
         document.body.classList.add('board-focus-active');
         resolve();
       }));
+      // خلّ اللوحة كاملة داخل الشاشة أثناء الحركة (لا ينقص الصف الأول من تحت)
+      setTimeout(() => {
+        try{ document.getElementById('boardWrap')?.scrollIntoView({ behavior:'smooth', block:'center' }); }catch(e){}
+      }, 60);
     }
   }
 
@@ -7243,23 +7247,12 @@ body.board-focus-active .stage > .board-shell {
   }
 
   function buildChestDeck(){
+    // نفس التوزيع الافتراضي في نافذة "تعبئة الخزائن": 10 أوامر و40 سؤال، بترتيب عشوائي
     const deck = [];
-    // 35 question chests
-    for (let i = 0; i < CHEST_COUNTS.questions; i++) deck.push({ type: 'question', used: false });
-    // 15 specials (distribution)
-    for (let i = 0; i < 5; i++) deck.push({ type: 'doubleSpin', used: false });
-    for (let i = 0; i < 4; i++) deck.push({ type: 'nearestLadder', used: false });
-    for (let i = 0; i < 3; i++) deck.push({ type: 'nearestSnake', used: false });
-    for (let i = 0; i < 3; i++) deck.push({ type: 'chooseSteps', used: false });
-
-    shuffle(deck);
-    // للتجربة: الصندوق رقم 10 = عد إلى آخر ثعبان مررت به
-    deck[9] = { type: 'backToLastSnake', used: false };
-    // للتجربة: الصندوق رقم 11 = اذهب إلى أقرب سلّم أمامك
-    deck[10] = { type: 'nearestLadderAhead', used: false };
-    // للتجربة: الصندوق رقم 20 = اختر خطوات للاعب آخر
-    deck[19] = { type: 'chooseStepsForOther', used: false };
-    chestState.deck = deck;
+    const specials = { backToLastSnake: 3, nearestLadderAhead: 3, chooseStepsForOther: 2, chooseStepsSelf: 2 };
+    Object.entries(specials).forEach(([type, n]) => { for (let i = 0; i < n; i++) deck.push({ type, used: false }); });
+    while (deck.length < CHEST_COUNTS.total) deck.push({ type: 'question', used: false });
+    chestState.deck = shuffle(deck);
   }
 
   function renderChestBoard(){
@@ -7580,8 +7573,8 @@ function openChest(index){
 const p = currentPlayer();
 
     if (chest.type === 'question'){
-      // دائماً يعرض نص ثابت "❓ سؤال"
-      const q = '❓ سؤال';
+      // نص السؤال المكتوب في "تعبئة الخزائن"، وإلا "❓ سؤال"
+      const q = (chest.customQuestion || chest.question || '').trim() || '❓ سؤال';
       addLog(`🧰 خزنة #${index + 1}: سؤال`);
       try { if (questionText) questionText.value = ''; } catch(e) {}
       sfx.click();
@@ -7650,7 +7643,7 @@ await moveToSquareChest(p, head, 220);
 
             // في حال كان في سلّم/ثعبان آخر على مربع الوصول (نادر) طبّقه
             await wait(120);
-            await applySnakesAndLaddersStep(p, 150);
+            await applySnakesAndLadders(p);
 
             if (p.pos === 100){
               addLog(`🏁 فاز ${p.name}!`);
@@ -7706,7 +7699,7 @@ await moveToSquareChest(p, head, 220);
 
             // في حال كان في سلّم/ثعبان آخر على مربع الوصول (نادر) طبّقه
             await wait(120);
-            await applySnakesAndLaddersStep(p, 150);
+            await applySnakesAndLadders(p);
 
             if (p.pos === 100){
               addLog(`🏁 فاز ${p.name}!`);
@@ -8186,39 +8179,6 @@ async function postChestTeleport(player){
     }
   }
 
-async function postChestTeleport(player){
-  // حركة خزنة خاصة بالسلالم: صعود السلم فقط بدون تطبيق الثعابين مطلقاً (ولا اهتزاز)
-  try{
-    await wait(120);
-
-    if (player.pos in ladders){
-      const from = player.pos;
-      const to = ladders[from];
-      // لا نسوي applySnakesAndLadders هنا حتى ما يطيح في ثعبان على الطريق/بعد السلم
-      // (فقط السلم نفسه)
-      sfx.ladder();
-      vibrate([25, 35, 25]);
-      await animateSpecialMove(player, from, to, 'ladder');
-    }
-
-    if (player.pos === 100){
-      addLog(`🏁 فاز ${player.name}!`);
-      toast(`🏁 فاز ${player.name}!`);
-      await handlePlayerWin(player);
-      return { won: true };
-    }
-
-    return { won: false };
-  }catch(e){
-    console.error(e);
-    try{ toast('حدث خطأ بعد حركة خزنة السلم'); }catch(_){}
-    return { won: false, error: true };
-  }
-}
-
-
-
-
 // Wheel modal (big wheel in center while spinning)
 const wheelModal = $('#wheelModal');
 const wheelBig = $('#wheelBig');
@@ -8343,12 +8303,12 @@ const starBadges = new Map(); // playerId => piece element
 // ---------- Snake suspense + screen shake ----------
 const SNAKE_SUSPENSE = {
   preSlowFactor: 1.8,    // أبطأ لآخر خطوتين قبل رأس الثعبان
-  headPauseMs: 2000,     // توقف عند الرأس
+  headPauseMs: 1300,     // توقف عند الرأس
   shakeStrongAmp: 9,     // شدة الهزة الأولى
   shakeStrongMs: 750,
   shakeLightAmp: 5,      // شدة الهزة الثانية (أخف)
   shakeLightMs: 650,
-  passHeadPauseMs: 900,  // توقف قصير عند المرور على رأس ثعبان بدون سقوط
+  passHeadPauseMs: 550,  // توقف قصير عند المرور على رأس ثعبان بدون سقوط
   passHeadShakeAmp: 7,
   passHeadShakeMs: 650
 };
@@ -8743,7 +8703,8 @@ function placePieces(){
     const anyCell = cellByNum.get(1) || boardEl?.querySelector('.cell');
     const wrapRect = boardWrap.getBoundingClientRect();
     const cellRect = anyCell ? anyCell.getBoundingClientRect() : { width: 60, height: 60 };
-    const cellSize = Math.max(20, Math.min(cellRect.width, cellRect.height));
+    const __k = boardScaleOf(boardWrap);
+    const cellSize = Math.max(20, Math.min(cellRect.width, cellRect.height) / __k);
 
     // Lift pieces slightly so they sit in the visual center of each cell
     const centerLift = cellSize * 0.12;
@@ -8762,9 +8723,9 @@ function placePieces(){
 
     const getCellCenter = (num) => {
       const cell = cellByNum.get(num);
-      if (!cell) return { x: wrapRect.width/2, y: wrapRect.height/2 };
+      if (!cell) return { x: boardWrap.offsetWidth/2, y: boardWrap.offsetHeight/2 };
       const r = cell.getBoundingClientRect();
-      return { x: (r.left - wrapRect.left) + r.width/2, y: (r.top - wrapRect.top) + r.height/2 - centerLift };
+      return { x: (r.left - wrapRect.left)/__k + r.width/__k/2, y: (r.top - wrapRect.top)/__k + r.height/__k/2 - centerLift };
     };
 
     const layoutOffsets = (count) => {
@@ -8833,13 +8794,25 @@ function placePieces(){
   }
 
 
+  // مقياس التكبير الحالي للوحة (حتى لا تنحرف القطع والرسم أثناء التكبير)
+  function boardScaleOf(wrap){
+    try{
+      const w = wrap.offsetWidth;
+      const rw = wrap.getBoundingClientRect().width;
+      return (w > 0 && rw > 0) ? (rw / w) : 1;
+    }catch(e){ return 1; }
+  }
+  window.__boardScaleOf = boardScaleOf;
+
   function cellCenter(num){
     const cell = cellByNum.get(num);
     if (!cell) return null;
     const boardRect = boardWrap.getBoundingClientRect();
+    const k = boardScaleOf(boardWrap);
     const r = cell.getBoundingClientRect();
-    const x = (r.left + r.width / 2) - boardRect.left;
-    const y = (r.top + r.height / 2) - boardRect.top - (Math.min(r.width, r.height) * 0.12);
+    const w = r.width / k, h = r.height / k;
+    const x = (r.left - boardRect.left) / k + w / 2;
+    const y = (r.top - boardRect.top) / k + h / 2 - (Math.min(w, h) * 0.12);
     return { x, y };
   }
 
@@ -8900,15 +8873,16 @@ function updateTopNumbers(){
     const r = cell.getBoundingClientRect();
     const el = ensureTopNumber(n);
     if (!el) return;
-    const x = (r.left - wrapRect.left) + 6;
-    const y = (r.top  - wrapRect.top)  + 6;
+    const k = (window.__boardScaleOf ? window.__boardScaleOf(boardWrap) : 1);
+    const x = (r.left - wrapRect.left) / k + 6;
+    const y = (r.top  - wrapRect.top) / k + 6;
     el.style.left = x + 'px';
     el.style.top  = y + 'px';
   });
 }
 
 function resizeOverlay(){
-    const rect = boardWrap.getBoundingClientRect();
+    const rect = { width: boardWrap.offsetWidth, height: boardWrap.offsetHeight };
     overlay.width = Math.floor(rect.width * devicePixelRatio);
     overlay.height = Math.floor(rect.height * devicePixelRatio);
     overlay.style.width = rect.width + 'px';
@@ -9745,7 +9719,7 @@ function hideWheelModal(){
     game.wheelRotation += spins * 360 + randomAngle;
 
     // ticking effect during spin
-    const duration = 7800; // مدة أطول لزيادة الحماس
+    const duration = 5600; // يطابق مدة دوران العجلة في CSS
     const start = performance.now();
     const tick = () => {
       const t = performance.now() - start;
@@ -9882,7 +9856,7 @@ function hideWheelModal(){
 
             // RANGE_91_SLOW: تبطيء خاص من 91 إلى 100 (1.5 ثانية لكل خطوة)
       if (dir > 0 && player.pos >= 91 && player.pos <= 100){
-        effDelay = 1500;
+        effDelay = 750;
       }
 
 // Track the last ladder/snake the player actually stepped on ("مرّ من عنده")
@@ -9979,7 +9953,7 @@ if (dir > 0 && player.pos === 100){
       }
       // RANGE_91_SLOW_FORCE: تبطيء خاص من 91 إلى 100
       if (dir > 0 && player.pos >= 91 && player.pos <= 100){
-        effDelay = 1500;
+        effDelay = 750;
       }
 
       if (dir > 0 && player.pos === 100){
@@ -10045,7 +10019,7 @@ async function moveToSquareChest(player, target, delay=220){
     try{ vibrate(10); }catch(e){}
           // RANGE_91_SLOW_CHEST
       let effDelay = delay;
-      if (dir > 0 && player.pos >= 91 && player.pos <= 100) effDelay = 1500;
+      if (dir > 0 && player.pos >= 91 && player.pos <= 100) effDelay = 750;
       if (dir > 0 && player.pos === 100){
         showWinStepDim();
         // تظليم أبطأ في آخر خطوة للفوز (يبقى حتى تضغط استمرار)
